@@ -393,4 +393,136 @@ describe('publish', () => {
 
     expect(capturedBody.prerelease).toBe(false);
   });
+
+  describe('release request', () => {
+    /**
+     * Intercept release creation, capture the JSON request body and reply with `response`.
+     */
+    function captureCreateRelease(response: Record<string, unknown> = mockResponses.release): {
+      body: Record<string, unknown>;
+    } {
+      const captured: { body: Record<string, unknown> } = { body: {} };
+      getMockPool(baseUrl)
+        .intercept({
+          path: apiPath('/repos/owner/repo/releases'),
+          method: 'POST',
+          body: (body) => {
+            captured.body = JSON.parse(body);
+            return true;
+          },
+        })
+        .reply(201, response);
+      return captured;
+    }
+
+    it('should send tag, commit, name and release notes', async () => {
+      const request = captureCreateRelease();
+      const config = createMockConfig();
+      const context = createMockContext({
+        forgejoConfig: config,
+        forgejoClient: new ForgejoApiClient(config),
+      });
+
+      await publish({}, context);
+
+      expect(request.body).toEqual({
+        tag_name: 'v1.0.0',
+        target_commitish: 'abc123def456',
+        name: 'v1.0.0',
+        body: '## Release Notes\n\n- Feature 1\n- Feature 2',
+        draft: false,
+        prerelease: false,
+      });
+    });
+
+    it('should send an empty body when there are no release notes', async () => {
+      const request = captureCreateRelease();
+      const config = createMockConfig();
+      const context = createMockContext({
+        forgejoConfig: config,
+        forgejoClient: new ForgejoApiClient(config),
+        nextRelease: {
+          version: '1.0.0',
+          gitTag: 'v1.0.0',
+          gitHead: 'abc123def456',
+          notes: undefined,
+          type: 'minor',
+          channel: undefined,
+        },
+      });
+
+      await publish({}, context);
+
+      expect(request.body.body).toBe('');
+    });
+
+    it.each([
+      ['id', { ...mockResponses.release, id: undefined }],
+      ['html_url', { ...mockResponses.release, html_url: undefined }],
+    ])('should reject a created release without %s', async (_, response) => {
+      captureCreateRelease(response);
+      const config = createMockConfig();
+      const context = createMockContext({
+        forgejoConfig: config,
+        forgejoClient: new ForgejoApiClient(config),
+      });
+
+      await expect(publish({}, context)).rejects.toMatchObject({
+        code: 'ERELEASECREATION',
+        details: expect.stringContaining('release without an id or html_url'),
+      });
+      expect(context.forgejoRelease).toBeUndefined();
+    });
+  });
+
+  it('should name the tag and cause when release creation fails', async () => {
+    getMockPool(baseUrl)
+      .intercept({
+        path: apiPath('/repos/owner/repo/releases'),
+        method: 'POST',
+      })
+      .reply(422, { message: 'Tag already exists' });
+
+    const config = createMockConfig();
+    const context = createMockContext({
+      forgejoConfig: config,
+      forgejoClient: new ForgejoApiClient(config),
+    });
+
+    await expect(publish({}, context)).rejects.toMatchObject({
+      code: 'ERELEASECREATION',
+      details: expect.stringMatching(/Tag: v1\.0\.0\n\s*Error: HTTP 422/),
+    });
+  });
+
+  it('should warn with the asset name and cause when an upload fails', async () => {
+    const pool = getMockPool(baseUrl);
+    pool
+      .intercept({
+        path: apiPath('/repos/owner/repo/releases'),
+        method: 'POST',
+      })
+      .reply(201, mockResponses.release);
+    pool
+      .intercept({
+        path: (path) => path.startsWith(apiPath('/repos/owner/repo/releases/1/assets')),
+        method: 'POST',
+      })
+      .reply(500, { message: 'Internal Server Error' });
+
+    const config = createMockConfig({
+      assets: [{ path: 'test/fixtures/upload.txt' }],
+    });
+    const context = createMockContext({
+      forgejoConfig: config,
+      forgejoClient: new ForgejoApiClient(config),
+      cwd: path.resolve(__dirname, '..'),
+    });
+
+    await publish({}, context);
+
+    expect(context.logger.warn).toHaveBeenCalledWith(
+      'Failed to upload upload.txt: HTTP 500: Internal Server Error'
+    );
+  });
 });
