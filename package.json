@@ -25,8 +25,8 @@
     "lint": "eslint .",
     "format": "prettier --write .",
     "prepublishOnly": "npm run build",
-    "release:dry": "semantic-release --dry-run",
-    "release:debug": "DEBUG=forgejo-semantic-release:* semantic-release --dry-run"
+    "release:dry": "node scripts/release-local.mjs",
+    "release:debug": "node scripts/release-local.mjs --plugin-debug"
   },
   "keywords": [
     "semantic-release",
