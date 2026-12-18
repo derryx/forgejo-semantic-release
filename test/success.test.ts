@@ -4,6 +4,30 @@ import { ForgejoApiClient } from '../src/api-client.js';
 import { createMockContext, createMockConfig, mockResponses } from './helpers/mock-context.js';
 import { setupMockAgent, cleanupMock, getMockPool, apiPath } from './helpers/mock-forgejo.js';
 
+/**
+ * Accept a comment POST on the given issue and record whether it happened.
+ *
+ * Without this intercept a stray POST is rejected by the mock agent, and
+ * success() swallows that error, so "no comment was posted" could not be
+ * told apart from "a comment was attempted and failed".
+ */
+function interceptCommentPost(
+  pool: ReturnType<typeof getMockPool>,
+  issueNumber: number
+): { called: boolean } {
+  const state = { called: false };
+  pool
+    .intercept({
+      path: apiPath(`/repos/owner/repo/issues/${issueNumber}/comments`),
+      method: 'POST',
+    })
+    .reply(() => {
+      state.called = true;
+      return { statusCode: 201, data: mockResponses.comment };
+    });
+  return state;
+}
+
 describe('success', () => {
   const baseUrl = 'https://forgejo.example.com';
 
@@ -134,6 +158,8 @@ describe('success', () => {
         },
       ]);
 
+    const commentPost = interceptCommentPost(pool, 123);
+
     pool
       .intercept({
         path: (path) => path.startsWith(apiPath('/repos/owner/repo/issues')),
@@ -157,6 +183,7 @@ describe('success', () => {
 
     // Should not post a new comment
     expect(context.logger.log).not.toHaveBeenCalledWith('Commented on issue #123');
+    expect(commentPost.called).toBe(false);
   });
 
   it('should close existing failure issues', async () => {
@@ -386,7 +413,10 @@ describe('success', () => {
         path: (path) => path.startsWith(apiPath('/repos/owner/repo/issues')),
         method: 'GET',
       })
-      .reply(200, []);
+      .reply(200, [])
+      .persist();
+
+    const commentPost = interceptCommentPost(pool, 123);
 
     const config = createMockConfig({
       // Condition that evaluates to false - only comment on closed issues
@@ -413,6 +443,7 @@ describe('success', () => {
 
     // Should not comment because condition is false
     expect(context.logger.log).not.toHaveBeenCalledWith('Commented on issue #123');
+    expect(commentPost.called).toBe(false);
   });
 
   it('should continue gracefully when adding labels fails', async () => {
@@ -772,13 +803,16 @@ describe('success', () => {
       })
       .reply(200, { ...mockResponses.issue, state: 'open' });
 
-    // Search for failure issues
+    // Search for failure issues (and existing comments, should the condition be ignored)
     pool
       .intercept({
         path: (path) => path.startsWith(apiPath('/repos/owner/repo/issues')),
         method: 'GET',
       })
-      .reply(200, []);
+      .reply(200, [])
+      .persist();
+
+    const commentPost = interceptCommentPost(pool, 123);
 
     const config = createMockConfig({
       // Condition evaluates to false - only comment on issues with 'bug' label
@@ -805,6 +839,7 @@ describe('success', () => {
 
     // Should not comment because condition is false (issue has no 'bug' label)
     expect(context.logger.log).not.toHaveBeenCalledWith('Commented on issue #123');
+    expect(commentPost.called).toBe(false);
   });
 
   it('should skip labels when releasedLabels is false', async () => {

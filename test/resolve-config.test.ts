@@ -1,3 +1,4 @@
+import { execSync } from 'node:child_process';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { resolveConfig, validateConfig } from '../src/resolve-config.js';
 
@@ -97,6 +98,30 @@ describe('resolveConfig', () => {
     it('should strip multiple trailing slashes', () => {
       const config = resolveConfig({ forgejoUrl: 'https://forgejo.example.com///' }, {}, '/tmp');
       expect(config.forgejoUrl).toBe('https://forgejo.example.com');
+    });
+
+    it('should take URL, owner and repo from the git remote', () => {
+      vi.mocked(execSync).mockReturnValueOnce('git@git.example.com:acme/widget.git\n');
+
+      const config = resolveConfig({}, {}, '/tmp');
+
+      expect(config).toMatchObject({
+        forgejoUrl: 'https://git.example.com',
+        repositoryOwner: 'acme',
+        repositoryName: 'widget',
+      });
+    });
+
+    it('should keep an explicitly configured URL over the git remote host', () => {
+      vi.mocked(execSync).mockReturnValueOnce('git@git.example.com:acme/widget.git\n');
+
+      const config = resolveConfig({ forgejoUrl: 'https://forgejo.example.com' }, {}, '/tmp');
+
+      expect(config).toMatchObject({
+        forgejoUrl: 'https://forgejo.example.com',
+        repositoryOwner: 'acme',
+        repositoryName: 'widget',
+      });
     });
   });
 
