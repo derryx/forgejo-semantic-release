@@ -8,6 +8,14 @@ vi.mock('node:child_process', () => ({
   execSync: vi.fn(() => 'https://forgejo.example.com/owner/repo.git\n'),
 }));
 
+/**
+ * Details of the EINVALIDFORGEJOTOKEN error inside the AggregateError thrown by verifyConditions
+ */
+function authErrorDetails(error: Error | undefined): string | undefined {
+  const errors = (error as { errors?: { code?: string; details?: string }[] } | undefined)?.errors;
+  return errors?.find((e) => e.code === 'EINVALIDFORGEJOTOKEN')?.details;
+}
+
 describe('verifyConditions', () => {
   const baseUrl = 'https://forgejo.example.com';
 
@@ -97,6 +105,7 @@ describe('verifyConditions', () => {
 
     expect(thrownError).toBeDefined();
     expect(thrownError?.message).toContain('Invalid Forgejo token');
+    expect(authErrorDetails(thrownError)).toContain('API Response: 401 Unauthorized');
   });
 
   it('should throw ENOREPO when repository is not found', async () => {
@@ -276,6 +285,7 @@ describe('verifyConditions', () => {
     expect(thrownError).toBeDefined();
     // Error should include fallback values (0 and 'Unknown error')
     expect(thrownError?.message).toContain('Invalid Forgejo token');
+    expect(authErrorDetails(thrownError)).toContain('API Response: 0 Unknown error');
   });
 
   it('should re-throw non-404 errors when fetching repository', async () => {

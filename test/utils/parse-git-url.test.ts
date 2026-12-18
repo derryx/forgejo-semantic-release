@@ -167,4 +167,31 @@ describe('parseGitUrl', () => {
       expect(result).toBeNull();
     });
   });
+
+  describe('pattern anchoring', () => {
+    it('should only strip .git at the end of the URL', () => {
+      const result = parseGitUrl('https://forgejo.example.com/owner/my.github.io.git');
+
+      expect(result).toEqual({
+        url: 'https://forgejo.example.com',
+        owner: 'owner',
+        repo: 'my.github.io',
+      });
+    });
+
+    it.each([
+      ['HTTPS', 'xhttps://forgejo.example.com/owner/repo.git'],
+      ['SSH', 'xgit@forgejo.example.com:owner/repo.git'],
+      ['SSH with protocol', 'xssh://git@forgejo.example.com/owner/repo.git'],
+    ])('should return null for %s URL with leading garbage', (_, url) => {
+      expect(parseGitUrl(url)).toBeNull();
+    });
+
+    it.each([
+      ['SSH', 'git@forgejo.example.com:owner/repo/extra'],
+      ['SSH with protocol', 'ssh://git@forgejo.example.com/owner/repo/extra'],
+    ])('should return null for %s URL with extra path segments', (_, url) => {
+      expect(parseGitUrl(url)).toBeNull();
+    });
+  });
 });

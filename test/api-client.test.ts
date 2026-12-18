@@ -548,6 +548,53 @@ describe('ForgejoApiClient', () => {
       expect(asset.id).toBe(1);
     });
 
+    describe('file part Content-Type', () => {
+      /**
+       * Intercept the upload and capture the Content-Type declared for the
+       * file part inside the multipart body.
+       */
+      function captureFilePartContentType(): { value: string | undefined } {
+        const captured: { value: string | undefined } = { value: undefined };
+        getMockPool(baseUrl)
+          .intercept({
+            path: (path) => path.startsWith(apiPath('/repos/owner/repo/releases/1/assets')),
+            method: 'POST',
+            // undici hands the raw request body to the matcher as a Uint8Array
+            body: (body: unknown) => {
+              const text = Buffer.from(body as Uint8Array).toString('utf-8');
+              captured.value = /\r\nContent-Type: ([^\r\n]+)\r\n\r\n/.exec(text)?.[1];
+              return true;
+            },
+          })
+          .reply(201, mockResponses.asset);
+        return captured;
+      }
+
+      it('should use the MIME type detected from the file name', async () => {
+        const contentType = captureFilePartContentType();
+
+        await client.uploadAsset(1, 'test/fixtures/upload.txt', 'upload.txt');
+
+        expect(contentType.value).toBe('text/plain');
+      });
+
+      it('should prefer an explicit MIME type over the detected one', async () => {
+        const contentType = captureFilePartContentType();
+
+        await client.uploadAsset(1, 'test/fixtures/upload.txt', 'upload.txt', 'application/custom');
+
+        expect(contentType.value).toBe('application/custom');
+      });
+
+      it('should fall back to application/octet-stream for unknown extensions', async () => {
+        const contentType = captureFilePartContentType();
+
+        await client.uploadAsset(1, 'test/fixtures/upload.txt', 'file.unknownext');
+
+        expect(contentType.value).toBe('application/octet-stream');
+      });
+    });
+
     it('should throw error when upload fails', async () => {
       const pool = getMockPool(baseUrl);
 
