@@ -22,7 +22,7 @@ export function setupMockAgent(): MockAgent {
   mockAgent = new MockAgent();
   mockAgent.disableNetConnect();
   setGlobalDispatcher(mockAgent);
-  globalThis.fetch = undiciFetch as unknown as typeof globalThis.fetch;
+  globalThis.fetch = undiciFetch;
   return mockAgent;
 }
 
