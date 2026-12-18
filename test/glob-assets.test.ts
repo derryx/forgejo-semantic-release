@@ -1,5 +1,7 @@
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { globAssets } from '../src/glob-assets.js';
 
 const fixturesDir = path.resolve(__dirname, 'fixtures');
@@ -251,21 +253,52 @@ describe('globAssets', () => {
     });
   });
 
-  describe('only files', () => {
-    it('should only return files, not directories', async () => {
-      const assets = await globAssets(
-        [{ path: 'test/**/*' }],
-        path.resolve(__dirname, '..'),
-        mockLogger
-      );
+  describe('files on disk', () => {
+    let tmpDir: string;
 
-      // All returned items should have file-like paths (with extensions typically)
-      // This verifies onlyFiles: true is working
-      expect(assets.length).toBeGreaterThan(0);
-      for (const asset of assets) {
-        // Verify path contains a file extension or is a known file
-        expect(asset.name).toBeTruthy();
+    beforeEach(async () => {
+      tmpDir = await mkdtemp(path.join(tmpdir(), 'glob-assets-'));
+    });
+
+    afterEach(async () => {
+      await rm(tmpDir, { recursive: true, force: true });
+    });
+
+    /** Create files (and their parent directories) relative to tmpDir */
+    async function createFiles(...relativePaths: string[]): Promise<void> {
+      for (const relativePath of relativePaths) {
+        const filePath = path.join(tmpDir, relativePath);
+        await mkdir(path.dirname(filePath), { recursive: true });
+        await writeFile(filePath, 'content');
       }
+    }
+
+    it('should treat an existing file path literally, even if it contains glob characters', async () => {
+      // As a glob, "release[1].txt" would match "release1.txt" instead
+      await createFiles('release[1].txt', 'release1.txt');
+
+      const assets = await globAssets([{ path: 'release[1].txt' }], tmpDir, mockLogger);
+
+      expect(assets.map((a) => a.name)).toEqual(['release[1].txt']);
+    });
+
+    it('should only return files, not directories', async () => {
+      await createFiles('top.txt', 'dist/nested.txt');
+
+      const assets = await globAssets([{ path: '*' }], tmpDir, mockLogger);
+
+      expect(assets.map((a) => a.name)).toEqual(['top.txt']);
+    });
+
+    it('should not expand a directory path into its contents', async () => {
+      // Directory contents must be selected with a glob such as "dist/*"
+      await createFiles('dist/nested.txt');
+      const logger = { log: vi.fn(), warn: vi.fn(), error: vi.fn() };
+
+      const assets = await globAssets([{ path: 'dist' }], tmpDir, logger);
+
+      expect(assets).toEqual([]);
+      expect(logger.warn).toHaveBeenCalledWith('No files found for asset pattern: dist');
     });
   });
 });
